@@ -29,6 +29,11 @@ def main() -> int:
     if a.native_host:                                          # before anything heavy: this runs on every "Export to desktop app" click
         from . import nativehost
         return nativehost.run()
+    try:
+        from . import unblock
+        unblock.unblock_own_files()                            # a build extracted from a downloaded zip is marked "from the internet", which stops .NET loading its DLLs
+    except Exception:
+        pass
     if a.library:
         os.environ["SPINEWALL_LIBRARY"] = a.library
 
