@@ -98,7 +98,7 @@ function scanLayoutText(t, out, ids) {
   }
 }
 
-// ---------------------------------------------------------------- "puzzle" pages (act.hoyoverse.com/puzzle/...)
+// ---------------------------------------------------------------- "puzzle" pages (Vue page-builder pages)
 // These pages are not a 3D scene graph. They are a Vue page builder: a tree of absolutely-positioned components (1rem = 100px of the design canvas), where each
 // "@puzzle/spine-player" is its own transparent canvas (an orthographic camera centred on the component's box, so a spine's posX/posY/scale are plain pixels from the
 // box centre, y up). One shared state (e.g. the selected character) switches which slide of every multi-state container and which spine of every player is shown.
@@ -318,7 +318,7 @@ function layoutItems(scene, geo, animAll, rest, fxt, st, cues) {
   const cam = (scene.camera && scene.camera[0]) || {}, cc = cam.camera || {}, camZ = (cam.position || [0, 0, 1920])[2], persp = cc.type === 1 && cc.fov > 0, tanH = persp ? Math.tan(cc.fov * Math.PI / 360) : 1;
   const uiH = (scene.sceneConfig && scene.sceneConfig.uiHeight) || 1080, camP = cam.position || [0, 0, 1920], orthoK = (!persp && cc.top != null && cc.bottom != null && Math.abs(cc.top - cc.bottom) > 10) ? uiH / (cc.top - cc.bottom) : 1;
   const kAt = z => persp ? (uiH / 2) / (Math.max(1, camZ - z) * tanH) : orthoK, items = [], camInfo = { persp, camZ, tanH, uiH, camX: camP[0] || 0, camY: camP[1] || 0, orthoK }; let seq = 0;
-  // Material effects are accumulated down the scene graph. Some HoYoverse
+  // Material effects are accumulated down the scene graph. Some
   // scene nodes act as effect/cache containers: their alpha and blend context
   // must remain in force for descendant renderables when the graph is flattened.
   // Opacity is multiplicative; the nearest explicitly declared blend mode wins.

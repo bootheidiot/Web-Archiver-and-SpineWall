@@ -120,12 +120,12 @@ header{position:relative;z-index:10}#exWrap{position:relative}
    
    
    <label title="Off by default. Turn on only if the textures were exported with premultiplied alpha (atlas says pma:true) or edges look wrong with it off."><input id="pma" type="checkbox"> Premultiplied alpha</label>
-   <label class="bgcWrap" title="Replace the checker background. Blank = checker. Also the MP4 background (black if blank) and the WebM background (transparent if blank).">Bg color <input class="bgc empty" type="color" value="#000000"> <button class="bgx" type="button" title="Back to the checker" hidden>✕</button></label>
+   <label class="bgcWrap" title="Replace the checker background. Blank = checker. Also the MP4 background (black if blank) the WebM background and the MOV background (both transparent if blank).">Bg color <input class="bgc empty" type="color" value="#000000"> <button class="bgx" type="button" title="Back to the checker" hidden>✕</button></label>
    <button id="fit" title="Reset zoom and position">Fit</button>
   </div>
   <div id="sbar" hidden>
    <button id="sImport" class="pri" title="Rebuild the original page's layout from its own code">Import scene from site…</button><button id="sClear">Clear</button><select id="sState" disabled title="Page state"><option value="">No page states</option></select><span>Resolution:</span><input id="sW" type="number" value="1920" min="16" max="8192"><span class="mu">×</span><input id="sH" type="number" value="1080" min="16" max="8192"><label title="Scale the whole scene from the size it was built at into your resolution">Scale scene <select id="sScale"><option value="none">Off</option><option value="fit">Fit</option><option value="fill">Fill</option><option value="stretch">Stretch</option></select></label><button id="sFit">Fit view</button><label><input id="sFrame" type="checkbox" checked> Frame</label><label title="Run the page's own idle motion (its wiggle modifiers: floating, bobbing, drifting). Turn off to edit layers in place."><input id="sWig" type="checkbox" checked> Page motion</label>
-<label title="Darken everything outside the frame (what an export will crop away)"><input id="sDim" type="checkbox" checked> Dim outside</label><label class="bgcWrap" title="Replace the checker background. Blank = checker. Also the MP4 background (black if blank) and the WebM background (transparent if blank).">Bg color <input class="bgc empty" type="color" value="#000000"> <button class="bgx" type="button" title="Back to the checker" hidden>✕</button></label>
+<label title="Darken everything outside the frame (what an export will crop away)"><input id="sDim" type="checkbox" checked> Dim outside</label><label class="bgcWrap" title="Replace the checker background. Blank = checker. Also the MP4 background (black if blank) the WebM background and the MOV background (both transparent if blank).">Bg color <input class="bgc empty" type="color" value="#000000"> <button class="bgx" type="button" title="Back to the checker" hidden>✕</button></label>
   </div>
   <div id="stools" hidden>
    <label title="Snap layers to the frame and to each other. Hold Ctrl to move freely."><input id="sSnap" type="checkbox" checked> Snap</label><button id="sUndo" disabled title="Undo (Ctrl+Z)">↶ Undo</button><button id="sRedo" disabled title="Redo (Ctrl+Shift+Z or Ctrl+Y)">↷ Redo</button><button id="sNone" title="Clear the layer selection">Deselect all</button><button id="sLock" aria-pressed="false" title="Keep the current layer selected: clicks in the view can’t pick another one (L)">🔓 Lock selection</button>
@@ -175,7 +175,7 @@ header{position:relative;z-index:10}#exWrap{position:relative}
 <dialog id="xDlg">
  <div id="xLeft"><h3 style="margin-top:0">Export file</h3>
   <label>File name <input id="xName" type="text"></label>
-  <label>Format <select id="xFmt"><option value="mp4" selected>MP4 video</option><option value="webm">WebM video</option><option value="webp">Animated WebP</option><option value="gif">GIF</option><option value="png">PNG (current frame)</option><option value="seq">PNG sequence (.zip)</option><option value="spine">Spine files (.zip)</option></select></label>
+  <label>Format <select id="xFmt"><option value="mp4" selected>MP4 video</option><option value="webm">WebM video</option><option value="mov">MOV video (transparent, Animation codec)</option><option value="webp">Animated WebP</option><option value="gif">GIF</option><option value="png">PNG (current frame)</option><option value="seq">PNG sequence (.zip)</option><option value="spine">Spine files (.zip)</option></select></label>
   <details id="xVideo" open><summary>Video</summary><div id="vset">
    <label>Size <select id="side2"><option value="s1" selected>Original size</option><option value="s2">2× original</option><option value="s3">3× original</option><option value="s4">4× original</option><option value="512">Fit 512 px</option><option value="1024">Fit 1024 px</option><option value="2048">Fit 2048 px</option></select></label>
    <label>FPS <input id="fps" type="number" value="30" min="1" max="120"></label><div id="fpsNote" class="mu"></div>
@@ -232,6 +232,7 @@ header{position:relative;z-index:10}#exWrap{position:relative}
  <label><input type="checkbox" id="oGif"> GIF of every animation</label>
  <label><input type="checkbox" id="oMp4"> MP4 of every animation (on the Bg color, black if none)</label>
  <label><input type="checkbox" id="oWebm"> WebM of every animation (transparent unless a Bg color is set)</label>
+ <label><input type="checkbox" id="oMov"> MOV of every animation (transparent, lossless — large files)</label>
  <label><input type="checkbox" id="oSeq"> PNG sequence of every animation (large)</label>
  <label><input type="checkbox" id="oBad"> Include sets with missing textures (data only)</label>
  <div class="row mu">Each set exports at its own frame rate unless you enter an FPS.</div>
@@ -239,6 +240,6 @@ header{position:relative;z-index:10}#exWrap{position:relative}
  <progress id="bprog" value="0" max="1" style="width:100%" hidden></progress><div id="bmsg" class="mu"></div>
  <div class="row" style="justify-content:flex-end;margin-top:10px"><button id="bcancel">Close</button><button id="bgo" class="pri">Export .zip</button></div>
 </dialog>
-<script src="jszip.min.js"></script><script src="lib/spine-webgl.min.js"></script><script src="lib/webpxmux.min.js"></script><script src="lib/gifenc.js"></script><script src="lib/mp4-muxer.js"></script><script src="webm.js"></script>
+<script src="jszip.min.js"></script><script src="lib/spine-webgl.min.js"></script><script src="lib/webpxmux.min.js"></script><script src="lib/gifenc.js"></script><script src="lib/mp4-muxer.js"></script><script src="webm.js"></script><script src="movmux.js"></script>
 <script src="core.js"></script><script src="fx.js"></script><script src="layout.js"></script><script src="timeline.js"></script><script src="particles.js"></script><script src="idb.js"></script><script src="engine.js"></script><script src="dialog.js"></script><script src="studio.js"></script>
 </body></html>

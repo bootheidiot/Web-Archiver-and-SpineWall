@@ -64,7 +64,7 @@
 
 #### Export
 
-- **Export File** — Shows a preview of the exported scene or animation and lets you choose the file format, size and frame rate. Available formats: **PNG**, **PNG sequence** (.zip), **GIF**, **animated WebP**, **MP4** and **WebM** (with transparency). GIFs are capped at 50 fps due to limitations of the format. You can also export a rig's Spine files or images as a .zip.
+- **Export File** — Shows a preview of the exported scene or animation and lets you choose the file format, size and frame rate. Available formats: **PNG**, **PNG sequence** (.zip), **GIF**, **animated WebP**, **MP4**, transparent MOV, and **WebM** (with transparency). GIFs are capped at 50 fps due to limitations of the format. You can also export a rig's Spine files or images as a .zip.
 - **Bulk Export** — Export selected animations to your chosen formats in one go.
 - **Export to Desktop App** — Sends the scene to SpineWall as a live wallpaper, or saves a `.spinewall` file with **Shift-click**. If SpineWall isn't running, Studio starts it for you (once it has been run at least once) or prompts you to download it from this repository. This is useful for animations that have no native loop point and need to run as Spine animations indefinitely to play as a looping wallpaper.
 

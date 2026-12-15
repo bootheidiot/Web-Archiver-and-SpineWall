@@ -339,7 +339,14 @@ const sinkWebm = bg => { let oc, cx, w, h, fps, key, codec, color, mask, err = n
       if (mask) { if (maskOut.length !== colorOut.length) throw new Error('the alpha stream lost frames'); colorOut.forEach((f, i) => { f.alpha = maskOut[i].data; }); }
       return WebmMux.mux({ frames: colorOut, width: w, height: h, fps, codec });
     } }; };
-const SINKS = { seq: sinkPng, png: sinkPng, webp: sinkWebp, webpLegacy: sinkWebpLegacy, gif: sinkGif, mp4: () => sinkMp4(bgColor || '#000000'), webm: () => sinkWebm(bgColor) };
+// MOV with real transparency: lossless Apple Animation (QuickTime RLE, 32-bit RGBA), written by movmux.js. A blank Bg color keeps transparency.
+// Files are large (lossless); Premiere, After Effects, Final Cut, DaVinci Resolve and QuickTime Player all open this codec.
+const sinkMov = bg => { let oc, cx, w, h, mux;
+  return {
+    async init(W, H, F) { w = W; h = H; oc = new OffscreenCanvas(w, h); cx = oc.getContext('2d', { willReadFrequently: true }); mux = MovMux.create({ width: w, height: h, fps: F }); },
+    async add(cv) { cx.clearRect(0, 0, w, h); if (bg) { cx.fillStyle = bg; cx.fillRect(0, 0, w, h); } cx.drawImage(cv, 0, 0); mux.addFrame(cx.getImageData(0, 0, w, h).data); },   // straight (not premultiplied) colour
+    async finish() { return mux.finish(); } }; };
+const SINKS = { seq: sinkPng, png: sinkPng, webp: sinkWebp, webpLegacy: sinkWebpLegacy, gif: sinkGif, mp4: () => sinkMp4(bgColor || '#000000'), webm: () => sinkWebm(bgColor), mov: () => sinkMov(bgColor) };
 
 // Render `plan` (nOf(fps) frames; start(); draw(i, fps)) once per distinct frame rate and feed every frame to the sinks for `kinds`.
 // Returns { [kind]: { out, fps, n } | { err } }. A sink that fails (no MP4 encoder, say) drops out without stopping the others.
@@ -452,7 +459,7 @@ $('#bulk').onclick = () => {
 $('#bcancel').onclick = () => { cancelBulk = true; $('#dlg').close(); };
 $('#bgo').onclick = async () => {
   const chosen = rigs.filter(r => sel.has(r.name)), use = (chosen.length ? chosen : cur ? [cur] : []).filter(r => $('#oBad').checked || playable(r));
-  const wantR = ['oWebp', 'oGif', 'oMp4', 'oWebm', 'oSeq'].some(i => $('#' + i).checked); if (!use.length) { $('#bmsg').textContent = 'Nothing exportable in that selection.'; return; }
+  const wantR = ['oWebp', 'oGif', 'oMp4', 'oWebm', 'oMov', 'oSeq'].some(i => $('#' + i).checked); if (!use.length) { $('#bmsg').textContent = 'Nothing exportable in that selection.'; return; }
   cancelBulk = false; cancelExport = false; $('#bgo').disabled = true; $('#bprog').hidden = false; const z = new JSZip(); let done = 0, gifWarned = false; const notes = [];
   try {
     xv = xv || makeViewer(512, 512);
@@ -465,7 +472,7 @@ $('#bgo').onclick = async () => {
           if (a0) { xv.frame(xv.animBounds(a0)); xv.play(a0, true); xv.st.update(0); xv.st.update(Math.min(durOf(xv, a0) * 0.3, 1.2)); } else xv.frame(xv.setupBounds); xv.pose(); xv.draw(); z.file(dir + 'preview.png', await toBlob(xv.canvas)); }
         if (wantR) for (const a of xv.data.animations) {
           if (cancelBulk) break; const safe = a.name.replace(/[\\/:*?"<>|]/g, '_'), o = opts(xv);   // each set uses its own frame rate unless you changed FPS
-          const kinds = [['oWebp', 'webp'], ['oGif', 'gif'], ['oMp4', 'mp4'], ['oWebm', 'webm'], ['oSeq', 'seq']].filter(([id]) => $('#' + id).checked).map(x => x[1]);
+          const kinds = [['oWebp', 'webp'], ['oGif', 'gif'], ['oMp4', 'mp4'], ['oWebm', 'webm'], ['oMov', 'mov'], ['oSeq', 'seq']].filter(([id]) => $('#' + id).checked).map(x => x[1]);
           const { res } = await captureKinds(xv, a.name, o, kinds, (i, n) => { $('#bmsg').textContent = `${r.name} · ${a.name} (${i}/${n})`; });   // one render pass feeds every chosen format
           for (const k of kinds) {
             const x = res[k]; if (x.err) { notes.push(`${r.name} · ${a.name}: ${k.toUpperCase()} skipped (${x.err.message})`); continue; }
@@ -1282,7 +1289,7 @@ async function xmOpen() {
 // recompute everything the settings affect: length, output size, framing and the summaries
 function xmSettings() {
   if (!xm) return; const fmt = $('#xFmt').value, video = fmt !== 'spine', moving = video && fmt !== 'png';
-  $('#xVideo').hidden = !video; $('#wqRow').hidden = fmt !== 'webp'; $('#xBg').hidden = fmt !== 'mp4' && fmt !== 'webm'; $('#xBg .bgx').title = fmt === 'webm' ? 'Back to transparent' : 'Back to black'; $('#xTransport').hidden = !xm.ok || !video;
+  $('#xVideo').hidden = !video; $('#wqRow').hidden = fmt !== 'webp'; $('#xBg').hidden = fmt !== 'mp4' && fmt !== 'webm' && fmt !== 'mov'; $('#xBg .bgx').title = fmt === 'webm' || fmt === 'mov' ? 'Back to transparent' : 'Back to black'; $('#xTransport').hidden = !xm.ok || !video;
   let fps = 30, dur = 1, W = 0, H = 0, src = cur ? cur.name : '';
   if (xm.ok && xm.sc) {
     const layers = scene.layers.filter(l => l.vis); fps = fpsTouched ? clampN(+$('#fps').value || 30, 1, 120) : sceneFps(scn);
@@ -1295,7 +1302,7 @@ function xmSettings() {
   if (fmt === 'gif') fps = Math.min(fps, GIF_MAX_FPS);
   Object.assign(xm, { fps, dur, W, H });
   $('#xSrc').textContent = src; $('#xDur').textContent = timecode(dur, fps);
-  $('#xOut').textContent = !video ? 'Skeleton, atlas and textures in one .zip' : `${$('#xFmt').selectedOptions[0].text}, ${W}×${H}` + (moving ? `, ${fps} fps, ${dur.toFixed(2)} s, ${Math.max(1, Math.round(dur * fps))} frames` : '') + (fmt === 'mp4' ? ', no transparency' : fmt === 'webm' ? (bgColor ? ', on the background colour' : ', transparent') : '');
+  $('#xOut').textContent = !video ? 'Skeleton, atlas and textures in one .zip' : `${$('#xFmt').selectedOptions[0].text}, ${W}×${H}` + (moving ? `, ${fps} fps, ${dur.toFixed(2)} s, ${Math.max(1, Math.round(dur * fps))} frames` : '') + (fmt === 'mp4' ? ', no transparency' : fmt === 'webm' || fmt === 'mov' ? (bgColor ? ', on the background colour' : ', transparent') + (fmt === 'mov' ? ', lossless (large file)' : '') : '');
   xmLayout();
 }
 function xmLayout() {

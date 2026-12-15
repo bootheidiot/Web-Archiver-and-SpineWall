@@ -1,6 +1,6 @@
 // fx.js - the page's own custom shader effects (CRT / glitch / scanlines ...).
 //
-// Many HoYoverse event pages render part of a scene into an offscreen "cache container" and then draw that image through a
+// Many event pages render part of a scene into an offscreen "cache container" and then draw that image through a
 // custom ShaderMaterial (e.g. `tex_glitch`). Its uniforms are animated by timeline tracks named
 // "<node>.material.uniforms.<uniform>.value". This file is deliberately NOT specific to one effect:
 //   1. discovery   - read the material presets, the GLSL sources and the uniform tracks out of the captured page scripts
