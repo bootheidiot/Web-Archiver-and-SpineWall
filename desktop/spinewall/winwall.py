@@ -222,29 +222,44 @@ def _cloaked(hwnd) -> bool:
     return dwmapi.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(v), ctypes.sizeof(v)) == 0 and v.value != 0
 
 
-def covered_by_foreground(mon: dict, own_titles: tuple[str, ...] = ()) -> bool:
-    """True if a full-screen app (game, video, presentation) or a maximised window hides the wallpaper on `mon`."""
+def cover_reason(mon: dict) -> str:
+    """'' if nothing hides the wallpaper on `mon`, else a short description of why it counts as covered (the app logs it when a screen pauses).
+    Everything here is judged per monitor: the foreground window must actually sit on `mon`. Windows' own "notification state" (SHQueryUserNotificationState) is
+    system-wide, so it is only used as a second opinion for a window that is on this monitor, never on its own, and QUNS_BUSY (2) is not used at all: it is
+    known to stay set after a full-screen app on *any* monitor, and would pause every monitor at once."""
     if not IS_WIN:
-        return False
+        return ""
     try:
-        state = ctypes.c_int()
-        if shell32.SHQueryUserNotificationState(ctypes.byref(state)) == 0 and state.value in (2, 3, 4):   # busy / D3D full screen / presentation mode
-            return True
         hwnd = user32.GetForegroundWindow()
         if not hwnd or not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd) or _cloaked(hwnd):
-            return False
+            return ""
         cls = ctypes.create_unicode_buffer(256)
         user32.GetClassNameW(hwnd, cls, 256)
         if cls.value in _SKIP_CLASSES:
-            return False
+            return ""
         r = wintypes.RECT()
         user32.GetWindowRect(hwnd, ctypes.byref(r))
         overlap_w = min(r.right, mon["x"] + mon["w"]) - max(r.left, mon["x"])
         overlap_h = min(r.bottom, mon["y"] + mon["h"]) - max(r.top, mon["y"])
-        return overlap_w >= mon["w"] * 0.95 and overlap_h >= (mon["h"] - 60)       # covers (almost) the whole monitor; a maximised window leaves out the taskbar
+        if overlap_w <= 0 or overlap_h <= 0:
+            return ""                                                   # the foreground window is on another monitor
+        covers = overlap_w >= mon["w"] * 0.95 and overlap_h >= (mon["h"] - 60)    # covers (almost) the whole monitor; a maximised window leaves out the taskbar
+        state = ctypes.c_int()
+        notif = state.value if shell32.SHQueryUserNotificationState(ctypes.byref(state)) == 0 else 0
+        if not covers and notif not in (3, 4):                         # 3 = D3D full screen, 4 = presentation mode
+            return ""
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        what = "%s [%s] rect=(%d,%d,%d,%d), notification state %d" % (_exe_name(pid.value) or "?", cls.value, r.left, r.top, r.right, r.bottom, notif)
+        return ("window covers the monitor: " if covers else "full-screen state on this monitor: ") + what
     except Exception:
-        log.exception("covered_by_foreground failed")
-        return False
+        log.exception("cover_reason failed")
+        return ""
+
+
+def covered_by_foreground(mon: dict, own_titles: tuple[str, ...] = ()) -> bool:
+    """True if a full-screen app (game, video, presentation) or a maximised window hides the wallpaper on `mon`."""
+    return bool(cover_reason(mon))
 
 
 def on_battery() -> bool:

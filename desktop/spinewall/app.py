@@ -691,7 +691,14 @@ class App:
                     by_name, s = {m["name"]: m for m in mons}, self.settings
                     for name, sc in list(self.screens.items()):
                         mon = by_name.get(name)
-                        sc.auto_paused = bool(mon and ((s.get("pause_fullscreen") and winwall.covered_by_foreground(mon)) or (s.get("pause_battery") and winwall.on_battery())))
+                        reason = ""
+                        if mon and s.get("pause_fullscreen"):
+                            reason = winwall.cover_reason(mon)
+                        if mon and not reason and s.get("pause_battery") and winwall.on_battery():
+                            reason = "on battery"
+                        if bool(reason) != sc.auto_paused:
+                            log.info("auto-%s on %s: %s", "pause" if reason else "resume", name, reason or "no longer covered")
+                        sc.auto_paused = bool(reason)
                         self._apply_pause(sc)
                         if mon:
                             with self._sync_lock:               # Explorer resizes its desktop window a moment after a monitor change: keep checking that ours is still on its monitor
