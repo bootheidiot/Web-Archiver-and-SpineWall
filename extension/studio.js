@@ -85,6 +85,7 @@ async function openRig(name) {
   } catch (e) { say('Could not preview “' + name + '”: ' + e.message + (/version|Unknown|undefined/i.test(e.message) ? '  (this viewer uses the Spine 4.2 runtime)' : '')); setControls(false); }
 }
 let viewOk = false, cancelExport = false;
+const speedOf = id => Math.max(0.05, parseFloat($(id).value) || 1);   // a Speed box; exports use the same number as the view
 function setControls(on) { viewOk = on && !!viewer.sk; ['anim', 'skin', 'play', 'restart', 'scrub'].forEach(i => $('#' + i).disabled = !viewOk); }
 function playAnim(n) {
   viewer.play(n, $('#loop').checked); const d = viewer.data.animations; const total = durOf(viewer, n);
@@ -96,7 +97,7 @@ $('#anims').onclick = e => { const d = e.target.closest('div[data-n]'); if (d &&
 $('#skin').onchange = () => viewer.sk && viewer.setSkin($('#skin').value);
 $('#loop').onchange = () => viewer.sk && viewer.name && playAnim(viewer.name);
 $('#fps').oninput = () => { fpsTouched = true; $('#fpsNote').textContent = ''; };
-$('#spd').oninput = () => { viewer.speed = Math.max(0.05, parseFloat($('#spd').value) || 1); };
+$('#spd').oninput = () => { viewer.speed = speedOf('#spd'); };
 $('#play').onclick = () => { viewer.paused = !viewer.paused; $('#play').textContent = viewer.paused ? '▶' : '⏸'; };
 $('#restart').onclick = () => viewer.name && playAnim(viewer.name);
 $('#pma').onchange = () => {
@@ -388,9 +389,9 @@ async function runSinks(kinds, plan, canvas, w, h, fps, prog) {
 // Render an animation deterministically on a hidden canvas, one pass per frame rate needed, into the sinks for `kinds`
 async function captureKinds(v, anim, o, kinds, prog) {
   v.pma = PMA;
-  const dur = durOf(v, anim) || 1, fps = o.fps, b = v.animBounds(anim, Math.min(fps, 30)), z = outSize(b, o);
+  const speed = o.speed || 1, nat = (durOf(v, anim) || 1) / speed, dur = o.len || nat, fps = o.fps, b = v.animBounds(anim, Math.min(fps, 30)), z = outSize(b, o);
   v.setSize(z.W, z.H); Object.assign(v.cam, { x: b.x + b.w / 2, y: b.y + b.h / 2, w: z.W / z.k, h: z.H / z.k });
-  const plan = { nOf: f => Math.max(1, Math.round(dur * f)), start() { v.play(anim, true); v.paused = false; }, draw(i, f) { v.st.update(i ? 1 / f : 0); v.pose(); v.draw(); } };
+  const plan = { nOf: f => Math.max(1, Math.round(dur * f)), start() { v.play(anim, true); v.paused = false; }, draw(i, f) { v.st.update(i ? speed / f : 0); v.pose(); v.draw(); } };
   return { res: await runSinks(kinds, plan, v.canvas, z.W, z.H, fps, prog), w: z.W, h: z.H, fps };
 }
 const gifNote = (r, fps) => r && r.fps < fps ? ` GIF can't go above ${GIF_MAX_FPS} fps (browsers play delays under 20 ms slow), so the GIF was exported at ${r.fps} fps; WebP, WebM or MP4 keep ${fps} fps.` : '';
@@ -433,7 +434,17 @@ async function encodeWebpLegacy(cap) {   // fallback only: lossy wasm encoder
   const frames = cap.frames.map(fr => { const d = fr.data, rgba = new Uint32Array(cap.w * cap.h); for (let p = 0; p < rgba.length; p++) rgba[p] = ((d[p * 4] << 24) | (d[p * 4 + 1] << 16) | (d[p * 4 + 2] << 8) | d[p * 4 + 3]) >>> 0; return { duration: Math.round(1000 / cap.fps), isKeyframe: false, rgba }; });
   return new Blob([await webpMux.encodeFrames({ frameCount: frames.length, width: cap.w, height: cap.h, loopCount: 0, bgColor: 0, frames })], { type: 'image/webp' });
 }
-function lock(on) { busy = on; const m = $('#xDlg').open; ['xGo', 'xName', 'xFmt', 'side2', 'fps', 'wq'].forEach(i => { $('#' + i).disabled = on; }); $('#xClose').textContent = on ? 'Cancel export' : 'Close'; $('#prog').hidden = !(on && m); $('#wprog').hidden = !(on && !m); if (on) { $('#prog').value = 0; $('#wprog').value = 0; } }
+function lock(on) { busy = on; const m = $('#xDlg').open; ['xGo', 'xName', 'xFmt', 'side2', 'fps', 'wq', 'lenMode', 'lenS', 'endMode'].forEach(i => { $('#' + i).disabled = on; }); $('#xClose').textContent = on ? 'Cancel export' : 'Close'; $('#prog').hidden = !(on && m); $('#wprog').hidden = !(on && !m); if (on) { $('#prog').value = 0; $('#wprog').value = 0; } }
+// ---- export length. nat = the natural length of the loop (output seconds, speed already applied); the Length setting may make the file shorter or longer.
+// How the clock advances between output times p and t (seconds): steadily, except in Loop, where the whole scene starts over every nat.
+// (Hold last frame is not a clock matter: it makes the page timeline hold while the rigs keep moving, see xmSettings.)
+function clockDt(p, t, nat, mode) {
+  if (mode === 'loop' && nat > 0) { const k = Math.floor(t / nat + 1e-9); if (k > Math.floor(p / nat + 1e-9)) return { restart: true, dt: Math.max(0, t - k * nat) }; }
+  return { dt: t - p };
+}
+const lenCustom = () => $('#lenMode').value === 'custom';
+const exportLen = nat => lenCustom() ? (v => isFinite(v) && v > 0 ? Math.max(0.1, v) : nat)(parseFloat($('#lenS').value)) : nat;   // seconds of the file
+const endMode = () => lenCustom() && !$('#endRow').hidden ? $('#endMode').value : 'keep';
 const fileBase = d => ($('#xName').value.trim() || d).replace(/[\\/:*?"<>|]/g, '_');
 async function exportOne(kind) {
   if (mode === 'scene') return exportScene(kind);
@@ -441,7 +452,7 @@ async function exportOne(kind) {
   cancelExport = false; lock(true);
   try {
     xv = xv || makeViewer(512, 512); await xv.load(cur); xv.hidden = new Set(viewer.hidden); xv.pma = PMA; if ($('#skin').value) xv.setSkin($('#skin').value);
-    const o = opts(xv), t0 = performance.now();
+    const speed = speedOf('#spd'), nat = ((durOf(xv, anim) || 1) / speed), o = { ...opts(xv), speed, len: exportLen(nat) }, t0 = performance.now();
     const { res, w, h } = await captureKinds(xv, anim, o, [kind], (i, n) => { $('#prog').value = i / n; say(`Rendering ${anim}: frame ${i}/${n}`); });
     const r = res[kind]; if (cancelExport) throw new Error('cancelled'); say('Saving…'); await deliver(kind, r, base);
     say(`Exported ${base}: ${r.n} frames, ${w}×${h}, ${r.fps} fps, ${((performance.now() - t0) / 1000).toFixed(1)} s.` + (kind === 'gif' ? gifNote(r, o.fps) + ' (GIF is limited to 256 colours — WebP, WebM or MP4 look better.)' : '')); xv.dispose();
@@ -584,7 +595,10 @@ function fitScene() { if (!scn) return; const ar = scn.canvas.width / scn.canvas
 // ---- scene toolbar
 $('#sPlay').onclick = () => { if (!scn) return; scn.paused = !scn.paused; $('#sPlay').textContent = scn.paused ? '▶' : '⏸'; };
 $('#sRestart').onclick = () => scn && scn.restart();
-$('#sSpd').oninput = () => { if (scn) scn.speed = Math.max(0.05, parseFloat($('#sSpd').value) || 1); };
+// The whole document goes fullscreen (not just the stage), so dialogs and confirmations still show; the .fs class hides everything but the view
+$('#sFull').onclick = () => { (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(e => say('Fullscreen: ' + e.message)); };
+document.addEventListener('fullscreenchange', () => { const on = !!document.fullscreenElement; document.body.classList.toggle('fs', on); $('#sFull').textContent = on ? '⛶ Exit fullscreen' : '⛶ Fullscreen'; $('#sFull').setAttribute('aria-pressed', on); });
+$('#sSpd').oninput = () => { if (scn) scn.speed = speedOf('#sSpd'); };
 $('#sWig').onchange = () => { scene.noWiggle = !$('#sWig').checked; saveSceneSoon(); };
 $('#sDim').onchange = () => $('#frameBox').classList.toggle('dim', $('#sDim').checked); $('#frameBox').classList.add('dim');
 $('#sFit').onclick = fitScene; $('#sFrame').onchange = () => { $('#frameBox').hidden = mode !== 'scene' || !$('#sFrame').checked; };
@@ -676,6 +690,7 @@ function renderProps() {
    <label>Opacity <input type="range" data-k="op" min="0" max="1" step="0.01" value="${opDriven(l) ? (l.tlOff && l.tlOff.op != null ? l.tlOff.op : 1) : l.op}"></label></div>
    ${scaleHtml(l)}
    ${l.kind === 'particle' ? '' : rotHtml(l)}
+   ${l.kind === 'spine' || l.kind === 'particle' || l.scroll || (l.tl && l.tl.w) ? `<label title="Speeds up or slows down this layer's own animation, on top of the scene speed. It doesn't change the page timeline's moves and fades.">Layer speed <input type="number" data-k="speed" min="0.1" step="0.1" value="${layerSpeed(l)}"></label>` : ''}
    <div class="row"><button data-act="fit" title="Largest size that fits inside the frame">Fit</button><button data-act="fill" title="Cover the whole frame">Fill</button><button data-act="stretch" title="Exactly the frame's size and shape">Stretch</button></div>
    <label>Match size of <select data-match><option value="">—</option>${others.map(x => `<option value="${x.id}">${E(x.name)}</option>`).join('')}</select></label>
    ${fxEffOf(l) ? `<label title="The page animates this shader (frames at 30 fps). The glitch only runs during the page's TV transitions.">Screen effect <select data-k="fxmode">${FX_MODES.map(([v, t]) => `<option value="${v}" ${(fxEffOf(l).mode || 'enter') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label><div class="mu">${E(fxEffOf(l).material)} shader from the page${fxEffOf(l).timeline ? ' · timeline ' + E(fxEffOf(l).timeline) : ''}</div>` : ''}
@@ -731,11 +746,14 @@ $('#props').addEventListener('input', e => {
   else if (k === 'op' && opDriven(l)) keep({ op: clampN(+e.target.value, 0, 1) });   // dims on top of the page's fades
   else if (k === 'anim') { l.anim = e.target.value; scn.play(l); }
   else if (k === 'blend') l.blend = e.target.value || null;
+  else if (k === 'speed') { const v = parseFloat(e.target.value); if (!(v > 0)) return; l.speed = Math.max(0.1, v); }
   else if (k === 'fxmode') { const f = fxEffOf(l); if (f) f.mode = e.target.value; }   // shared by every layer of the container
   else if (k === 'skin') { const o = scn.rt.get(l.id); l.skin = e.target.value; if (o && o.v) { o.v.setSkin(l.skin); scn.play(l); } }
   else { const v = parseFloat(e.target.value); if (isFinite(v)) edit(l, () => { l[k] = (k === 's' || k === 'sy') ? Math.max(0.01, v) : k === 'op' ? clampN(v, 0, 1) : v; }); }
   updateSizeRd(); saveSceneSoon();
 });
+// once a new layer speed is entered, start everything together again, which is how an export plays it
+$('#props').addEventListener('change', e => { if (e.target.dataset.k !== 'speed') return; const l = selLayer(); if (!l) return; e.target.value = layerSpeed(l); if (scn) scn.restart(); });
 $('#props').addEventListener('click', e => {
   const a = e.target.dataset.act, l = selLayer(); if (!a || !l) return; const L = scene.layers, i = L.indexOf(l);
   if (a === 'fit' || a === 'fill' || a === 'stretch') return fitLayer(l, a);
@@ -855,7 +873,7 @@ function histCommit() {
   hist.length = histAt + 1; hist.push(s); if (hist.length > 60) hist.shift(); histAt = hist.length - 1; histButtons();
 }
 function histSoon() { clearTimeout(histT); histT = setTimeout(histCommit, 400); }   // merges a slider drag or repeated nudges into one step
-function saveSceneSoon() { histSoon(); clearTimeout(saveT); saveT = setTimeout(() => SS.put('scene', { w: scene.w, h: scene.h, design: scene.design, scale: scene.scale, timeline: scene.timeline, imp: lastImport ? JSON.parse(JSON.stringify(lastImport)) : null, tlEdit: scene.tlEdit || null, noWiggle: scene.noWiggle, layers: scene.layers.map(({ id, kind, ref, name, x, y, s, sy, uni, rot, pv, flip, op, vis, anim, skin, hiddenSlots, plane, blend, scroll, cacheEffects, cacheGroup, cacheOpacity, cacheBlend, fxGroup, fxEffect, color, masks, tl, tracks, part, timeScale, tlOff }) => ({ id, kind, ref, name, x, y, s, sy, uni, rot, pv, flip, op, vis, anim, skin, hiddenSlots, plane, blend, scroll, cacheEffects, cacheGroup, cacheOpacity, cacheBlend, fxGroup, fxEffect, color, masks, tl, tracks, part, timeScale, tlOff })) }).catch(() => {}), 600); }
+function saveSceneSoon() { histSoon(); clearTimeout(saveT); saveT = setTimeout(() => SS.put('scene', { w: scene.w, h: scene.h, design: scene.design, scale: scene.scale, timeline: scene.timeline, imp: lastImport ? JSON.parse(JSON.stringify(lastImport)) : null, tlEdit: scene.tlEdit || null, noWiggle: scene.noWiggle, layers: scene.layers.map(({ id, kind, ref, name, x, y, s, sy, uni, rot, pv, flip, op, vis, anim, skin, hiddenSlots, plane, blend, scroll, cacheEffects, cacheGroup, cacheOpacity, cacheBlend, fxGroup, fxEffect, color, masks, tl, tracks, part, timeScale, speed, tlOff }) => ({ id, kind, ref, name, x, y, s, sy, uni, rot, pv, flip, op, vis, anim, skin, hiddenSlots, plane, blend, scroll, cacheEffects, cacheGroup, cacheOpacity, cacheBlend, fxGroup, fxEffect, color, masks, tl, tracks, part, timeScale, speed, tlOff })) }).catch(() => {}), 600); }
 async function loadScene() {
   const s = await SS.get('scene'); if (!s) return; scene.w = s.w || 1920; scene.h = s.h || 1080; scene.noWiggle = !!s.noWiggle; scene.tlEdit = s.tlEdit || null; lastImport = s.imp || null; $('#sWig').checked = !scene.noWiggle; scene.design = s.design || null; scene.scale = s.scale || 'none';
   scene.layers = (s.layers || []).filter(l => l.kind === 'particle' ? !!l.part : l.kind === 'image' ? (l.ref === '__solid' || imgLib.some(i => i.key === l.ref)) : rigs.some(r => r.name === l.ref)); scene.timeline = scene.layers.some(l => l.tl) ? (s.timeline || null) : null;
@@ -863,7 +881,7 @@ async function loadScene() {
 }
 
 function sceneLength(sc, layers) {
-    const durs = layers.map(l => { const r = sc.rt.get(l.id); return r && r.v ? layerDur(r.v, l) : 0; }), swaying = layers.some(l => { const r = sc.rt.get(l.id); return r && r.v && r.v.sway && l.anim && r.v.sway.active(l.anim); });
+    const durs = layers.map(l => { const r = sc.rt.get(l.id); return r && r.v ? layerDur(r.v, l) / layerSpeed(l) : 0; }), swaying = layers.some(l => { const r = sc.rt.get(l.id); return r && r.v && r.v.sway && l.anim && r.v.sway.active(l.anim); });
     // swaying layers loop on their own periods (e.g. 2.5 s and 3 s): export a common cycle (least common multiple, capped at 20 s) so the whole scene repeats seamlessly
     const gcd = (a, b) => b ? gcd(b, a % b) : a, lcm = (() => { let l = 1; for (const d of durs) { const v = Math.round(d * 100); if (v > 0) { l = l / gcd(l, v) * v; if (l > 2000) return Math.max(...durs); } } return l / 100; })();
     const tlLen = scene.timeline ? (tlEditActive(scene.tlEdit) ? tlEditLength(scene.tlEdit, scene.timeline.end) : scene.timeline.end) / TL_FPS + Math.max(0, ...durs) : 0;   // the page timeline, then one cycle of whatever loops at its end
@@ -882,17 +900,20 @@ async function exportScene(kind) {
   try {
     const cv = document.createElement('canvas'); cv.width = 16; cv.height = 16; sc = new Scene(cv); sc.pma = PMA; say('Loading the scene…'); await sc.sync(layers);
     const s = $('#side2').value, scale = s[0] === 's' ? +s.slice(1) : 0, side = scale ? 0 : +s, fps = fpsTouched ? clampN(+$('#fps').value || 30, 1, 120) : sceneFps(sc);
-    const { durs, longest } = sceneLength(sc, layers);
+    const { durs, longest } = sceneLength(sc, layers), speed = speedOf('#sSpd'), nat = longest / speed, outLen = exportLen(nat), mode = endMode(); sc.speed = speed;
+    const cyc = (mode === 'loop' ? nat : outLen) * speed;   // layer-seconds that make one pass of the file
     // Loop check: the export is a seamless loop only if every looping layer fits a whole number of times into its length. Say which ones don't.
-    const misfits = kind === 'png' || scene.timeline ? [] : layers.map((l, i) => ({ l, d: durs[i] })).filter(x => x.d > 0.05 && Math.abs(longest / x.d - Math.round(longest / x.d)) * x.d > 1.5 / fps)
-      .map(x => `${x.l.name || x.l.ref || x.l.id} (${x.d.toFixed(2)} s loop, ${(longest / x.d).toFixed(2)} cycles)`);
+    const misfits = kind === 'png' || scene.timeline ? [] : layers.map((l, i) => ({ l, d: durs[i] })).filter(x => x.d > 0.05 && Math.abs(cyc / x.d - Math.round(cyc / x.d)) * x.d / speed > 1.5 / fps)
+      .map(x => `${x.l.name || x.l.ref || x.l.id} (${(x.d / speed).toFixed(2)} s loop, ${(cyc / x.d).toFixed(2)} cycles)`);
     const { W, H } = sceneSize();
     sc.setSize(W, H); const cam = sceneFrame(); let started = false;
-    const plan = { nOf: f => kind === 'png' ? 1 : Math.max(1, Math.round(longest * f)), start() { if (started) sc.restart(); started = true; },
-      draw(i, f) { sc.step(kind === 'png' ? (scn ? scn.t : 0) : i ? 1 / f : 0); sc.render(layers, cam); } };
+    const plan = { nOf: f => kind === 'png' ? 1 : Math.max(1, Math.round(outLen * f)), start() { if (started) sc.restart(); started = true; },
+      draw(i, f) {
+        if (kind === 'png') sc.step(scn ? scn.t / speed : 0); else if (!i) sc.step(0); else { const c = clockDt((i - 1) / f, i / f, nat, mode); if (c.restart) sc.restart(); sc.step(c.dt); }
+        sc.render(layers, cam); } };
     const t0 = performance.now(), res = await runSinks([kind], plan, sc.canvas, W, H, fps, (i, n) => { $('#prog').value = i / n; say(`Rendering the scene: frame ${i}/${n}`); });
     if (cancelExport) throw new Error('cancelled'); const r = res[kind], base = fileBase('scene'); say('Saving…'); await deliver(kind, r, base);
-    say(`Exported the scene: ${r.n} frame(s), ${W}×${H}, ${r.fps} fps, ${layers.length} layer(s), ${((performance.now() - t0) / 1000).toFixed(1)} s.` + (kind === 'gif' ? gifNote(r, fps) : '') + (misfits.length ? `\nNot a seamless loop: the scene is ${longest.toFixed(2)} s long and ${misfits.length} layer(s) don't repeat evenly in that: ${misfits.slice(0, 6).join('; ')}${misfits.length > 6 ? '…' : ''}.` : '') + (r.n > 1800 ? `\n${r.n} frames is a very long export; lossless WebP in particular gets huge (set WebP to High, or use MP4).` : ''));
+    say(`Exported the scene: ${r.n} frame(s), ${W}×${H}, ${r.fps} fps, ${layers.length} layer(s), ${((performance.now() - t0) / 1000).toFixed(1)} s.` + (kind === 'gif' ? gifNote(r, fps) : '') + (misfits.length ? `\nNot a seamless loop: the file is ${(mode === 'loop' ? nat : outLen).toFixed(2)} s per pass and ${misfits.length} layer(s) don't repeat evenly in that: ${misfits.slice(0, 6).join('; ')}${misfits.length > 6 ? '…' : ''}.` : '') + (r.n > 1800 ? `\n${r.n} frames is a very long export; lossless WebP in particular gets huge (set WebP to High, or use MP4).` : ''));
   } catch (e) { say(cancelExport ? 'Export cancelled.' : 'Scene export failed: ' + e.message); if (!cancelExport) console.error(e); }
   if (sc) { sc.dispose(); try { const x = sc.gl.getExtension('WEBGL_lose_context'); if (x) x.loseContext(); } catch {} }
   lock(false);
@@ -1133,8 +1154,8 @@ async function buildWallpaper(name, onProg) {
     man.rigs.push({ name: n, json, main, atlas: dir + 'atlas.atlas', pages: r.pages.map((p, k) => { const f = `${dir}${k}_${safeFile(p.name)}`; z.file(f, p.blob, { compression: 'STORE' }); return { name: p.name, file: f }; }) });
   }
   for (const [i, im] of wallImages(layers).entries()) { const f = `assets/images/${i}_${safeFile(im.name)}`; z.file(f, im.blob, { compression: 'STORE' }); man.images.push({ key: im.key, name: im.name, file: f }); }
-  const ser = ({ id, kind, ref, name, x, y, s, sy, rot, pv, flip, op, vis, anim, skin, hiddenSlots, plane, blend, scroll, cacheEffects, cacheGroup, cacheOpacity, cacheBlend, fxGroup, fxEffect, color, masks, tl, tracks, part, timeScale, tlOff }) => ({ id, kind, ref, name, x, y, s, sy, rot, pv, flip, op, vis, anim, skin, hiddenSlots, plane, blend, scroll, cacheEffects, cacheGroup, cacheOpacity, cacheBlend, fxGroup, fxEffect, color, masks, tl, tracks, part, timeScale, tlOff });
-  man.scene = { w: Math.round(sceneFrame().w), h: Math.round(sceneFrame().h), timeline: scene.timeline || null, tlEdit: tlEditActive(scene.tlEdit) ? scene.tlEdit : null, noWiggle: !!scene.noWiggle, layers: layers.map(ser) };
+  const ser = ({ id, kind, ref, name, x, y, s, sy, rot, pv, flip, op, vis, anim, skin, hiddenSlots, plane, blend, scroll, cacheEffects, cacheGroup, cacheOpacity, cacheBlend, fxGroup, fxEffect, color, masks, tl, tracks, part, timeScale, speed, tlOff }) => ({ id, kind, ref, name, x, y, s, sy, rot, pv, flip, op, vis, anim, skin, hiddenSlots, plane, blend, scroll, cacheEffects, cacheGroup, cacheOpacity, cacheBlend, fxGroup, fxEffect, color, masks, tl, tracks, part, timeScale, speed, tlOff });
+  man.scene = { w: Math.round(sceneFrame().w), h: Math.round(sceneFrame().h), timeline: scene.timeline || null, tlEdit: tlEditActive(scene.tlEdit) ? scene.tlEdit : null, noWiggle: !!scene.noWiggle, speed: speedOf('#sSpd'), layers: layers.map(ser) };   // speed: the scene-wide Speed box, played by SpineWall too
   man.intro = !!scene.timeline;   // the page's own intro timeline: the app plays it once at start (a per-wallpaper switch there can skip it)
   z.file('wallpaper.json', JSON.stringify(man));
   const pv = await wallPreview(layers); if (pv) z.file('preview.jpg', pv, { compression: 'STORE' });
@@ -1273,8 +1294,8 @@ async function xmOpen() {
   const sc = mode === 'scene';
   if (sc) { await ensureScn(); await scn.sync(scene.layers); }
   const ok = sc || (viewOk && !!viewer.sk);
-  xm = { sc, ok, t: 0, playing: true };
-  if (ok) { const v = sc ? scn : viewer; Object.assign(xm, { speed: v.speed, paused: v.paused, cam: { ...v.cam }, loop: v.loop, anim: sc ? null : viewer.name }); v.speed = 1; v.paused = false; }
+  xm = { sc, ok, t: 0, playing: true, edOrig: scene.tlEdit }; $('#lenMode').value = 'auto'; $('#endMode').value = 'keep';   // each opening starts on the natural length
+  if (ok) { const v = sc ? scn : viewer; Object.assign(xm, { speed: v.speed, paused: v.paused, cam: { ...v.cam }, loop: v.loop, anim: sc ? null : viewer.name }); v.speed = speedOf(sc ? '#sSpd' : '#spd'); v.paused = false; }
   $('#xFmt').value = 'mp4';   // every open starts on MP4; the line below falls back if this item can't be a video
   for (const o of $('#xFmt').options) o.disabled = o.hidden = (o.value === 'spine' ? sc : !ok || (!sc && !xm.anim && o.value !== 'png'));
   if ($('#xFmt').selectedOptions[0].disabled) $('#xFmt').value = [...$('#xFmt').options].find(o => !o.disabled).value;
@@ -1293,14 +1314,24 @@ function xmSettings() {
   let fps = 30, dur = 1, W = 0, H = 0, src = cur ? cur.name : '';
   if (xm.ok && xm.sc) {
     const layers = scene.layers.filter(l => l.vis); fps = fpsTouched ? clampN(+$('#fps').value || 30, 1, 120) : sceneFps(scn);
-    dur = sceneLength(scn, layers).longest || 1; ({ W, H } = sceneSize()); xm.view = sceneFrame(); src = `Scene, ${layers.length} layer(s), ${scene.w}×${scene.h}`;
+    dur = (sceneLength(scn, layers).longest || 1) / scn.speed; ({ W, H } = sceneSize()); xm.view = sceneFrame(); src = `Scene, ${layers.length} layer(s), ${scene.w}×${scene.h}`;
   } else if (xm.ok) {
-    const o = opts(viewer); fps = o.fps; dur = (xm.anim && durOf(viewer, xm.anim)) || 1;
+    const o = opts(viewer); fps = o.fps; dur = ((xm.anim && durOf(viewer, xm.anim)) || 1) / viewer.speed;
     const b = xm.anim ? viewer.animBounds(xm.anim, Math.min(fps, 30)) : viewer.setupBounds, z = outSize(b, o); W = z.W; H = z.H;
     xm.view = { x: b.x + b.w / 2, y: b.y + b.h / 2, w: z.W / z.k, h: z.H / z.k }; src = `${cur.name}, ${xm.anim || 'static pose'}`;
   }
   if (fmt === 'gif') fps = Math.min(fps, GIF_MAX_FPS);
-  Object.assign(xm, { fps, dur, W, H });
+  const nat = dur, lenUi = moving && xm.ok && (xm.sc || xm.anim);
+  $('#lenRow').hidden = !lenUi; $('#lenSecRow').hidden = !lenUi || !lenCustom();
+  const endUi = lenUi && xm.sc && lenCustom(); $('#endRow').hidden = !endUi;   // a single animation just loops by itself: nothing to choose
+  for (const o of $('#endMode').options) o.hidden = o.disabled = o.value === 'hold' && !scene.timeline;   // nothing to hold without a page timeline
+  if ($('#endMode').selectedOptions[0].disabled) $('#endMode').value = 'keep';
+  if (lenUi && !lenCustom()) $('#lenS').value = +nat.toFixed(2);
+  if (lenUi) dur = exportLen(nat);
+  Object.assign(xm, { fps, dur, nat, end: lenUi ? endMode() : 'keep', W, H });
+  // Hold last frame: the page timeline stops on its final frame even if the timeline editor says Loop; the rigs keep moving. Put back when the dialog closes.
+  if (xm.sc) { const ed = xm.edOrig; scene.tlEdit = xm.end === 'hold' && ed && ed.mode === 'loop' ? { ...ed, mode: 'hold' } : ed; }
+  const speed = !xm.ok ? 1 : xm.sc ? scn.speed : viewer.speed; if (speed !== 1) src += `, at ${speed}× speed`;
   $('#xSrc').textContent = src; $('#xDur').textContent = timecode(dur, fps);
   $('#xOut').textContent = !video ? 'Skeleton, atlas and textures in one .zip' : `${$('#xFmt').selectedOptions[0].text}, ${W}×${H}` + (moving ? `, ${fps} fps, ${dur.toFixed(2)} s, ${Math.max(1, Math.round(dur * fps))} frames` : '') + (fmt === 'mp4' ? ', no transparency' : fmt === 'webm' || fmt === 'mov' ? (bgColor ? ', on the background colour' : ', transparent') + (fmt === 'mov' ? ', lossless (large file)' : '') : '');
   xmLayout();
@@ -1313,12 +1344,12 @@ function xmLayout() {
   w.style.width = cw + 'px'; w.style.height = ch + 'px'; v.setSize(Math.max(2, Math.round(cw * d)), Math.max(2, Math.round(ch * d))); Object.assign(v.cam, xm.view);
 }
 function xmSeek(t) {
-  xm.t = clampN(t, 0, xm.dur);
-  if (xm.sc) { scn.paused = false; scn.restart(); scn.step(xm.t); } else { viewer.play(xm.anim, true); viewer.paused = false; viewer.st.update(xm.t); }
+  xm.t = clampN(t, 0, xm.dur); const tt = xm.end === 'loop' ? xm.t % xm.nat : xm.t;   // where the clock really is under the At-the-end setting
+  if (xm.sc) { scn.paused = false; scn.restart(); scn.step(tt); } else { viewer.play(xm.anim, true); viewer.paused = false; viewer.st.update(tt * viewer.speed); }
 }
 function xmTick(dt) {
   if (!xm.ok) return;
-  if (xm.playing && !busy) { if (xm.t + dt >= xm.dur) xmSeek((xm.t + dt) % xm.dur); else { xm.t += dt; if (xm.sc) scn.step(dt); else viewer.st.update(dt); } }
+  if (xm.playing && !busy) { if (xm.t + dt >= xm.dur) xmSeek((xm.t + dt) % xm.dur); else { const c = clockDt(xm.t, xm.t + dt, xm.nat, xm.end); xm.t += dt; if (c.restart && xm.sc) scn.restart(); if (xm.sc) scn.step(c.dt); else viewer.st.update(c.dt * viewer.speed); } }
   if (xm.sc) scn.render(scene.layers.filter(l => l.vis), scn.cam); else { viewer.pose(); viewer.draw(); }
   $('#xScrub').value = xm.t / xm.dur * 1000; $('#xNow').textContent = timecode(xm.t, xm.fps);
 }
@@ -1340,7 +1371,7 @@ $('#xGo').onclick = async () => {
 };
 $('#xClose').onclick = () => $('#xDlg').close();
 $('#xDlg').addEventListener('close', () => {   // closing mid-render cancels it; then hand the view back as it was
-  if (busy) cancelExport = true; if (!xm) return; const s = xm; xm = null;
+  if (busy) cancelExport = true; if (!xm) return; const s = xm; xm = null; if (s.sc) scene.tlEdit = s.edOrig;
   wrapHome.replaceWith($('#wrap')); Object.assign($('#wrap').style, { width: '', height: '', visibility: '' }); applyBg();
   if (!s.ok) return;
   if (s.sc) { scn.speed = s.speed; scn.paused = s.paused; resizeScene(); Object.assign(scn.cam, s.cam); }

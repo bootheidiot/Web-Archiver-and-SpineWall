@@ -65,7 +65,8 @@
       await loadPackage();
       // lean GL: no copy of the finished frame kept (Studio needs it for exports, a wallpaper doesn't), no 4x MSAA, no depth/stencil buffers (a flat 2D scene uses neither)
       if (OPT.lean) window.SCENE_GL_OPTS = { preserveDrawingBuffer: false, antialias: false, depth: false, stencil: false };
-      sc = new Scene(cv); sc.pma = PMA; await sc.sync(scene.layers); layout(); startClock(); holdIntro(); addEventListener('resize', layout);
+      sc = new Scene(cv); sc.pma = PMA; { const v = +wall.man.scene.speed; sc.speed = v > 0 && isFinite(v) ? v : 1; }   // the scene-wide Speed set in Studio (older packages have none)
+      await sc.sync(scene.layers); layout(); startClock(); holdIntro(); addEventListener('resize', layout);
       wall.state = 'ready'; document.title = 'SpineWall: ready'; if (!OPT.manual) raf = requestAnimationFrame(frame);
     } catch (e) { fail(e); }
   })();

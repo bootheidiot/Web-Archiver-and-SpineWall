@@ -110,8 +110,28 @@ function fxValues(eff, o) {
 // ---------------------------------------------------------------- discovery in the captured page scripts
 const fxNorm = t => t.includes('\\"') ? t.replace(/\\"/g, '"') : t;   // JSON stored inside a JS string literal has escaped quotes
 function fxState() { return { presets: {}, glsl: [], seenGlsl: new Set() }; }
+function fxShaderLiterals(t) {
+  const found = [], re = /void(?:\s|\\[nrt])+main/g; let m, done = 0;
+  while ((m = re.exec(t))) {
+    if (m.index < done) continue;
+    let best = null;
+    for (const q of ['"', "'", '`']) {   // nearest opening quote of each kind: unescaped, and in a value position
+      for (let i = t.lastIndexOf(q, m.index); i >= 0 && m.index - i < 60000; i = t.lastIndexOf(q, i - 1)) {
+        let esc = 0; while (t[i - 1 - esc] === '\\') esc++;
+        if (esc % 2) continue;
+        if (/[=:(,[+]\s*$/.test(t.slice(Math.max(0, i - 8), i))) { const b = litEnd(t, i + 1, q); if (b > m.index && b - i < 60000 && (!best || i > best.a)) best = { a: i, b }; }
+        break;
+      }
+    }
+    if (!best) continue;
+    done = best.b;
+    const raw = t.slice(best.a + 1, best.b), key = /([\w.-]+)\.(?:glsl|vert|frag|vs|fs)["']\s*:\s*$/.exec(t.slice(Math.max(0, best.a - 200), best.a));
+    if (raw.length >= 80 && !raw.includes('#include <')) found.push({ raw, name: key ? key[1] : null });   // (#include <...> = the 3D library's own chunks)
+  }
+  return found;
+}
 function fxScanText(t, st, out) {
-  const hasShader = t.includes('gl_FragColor') || t.includes('"vertexShader"') || t.includes('\\"vertexShader\\"');
+  const hasShader = t.includes('gl_FragColor') || t.includes('"vertexShader"') || t.includes('vertexShader:') || t.includes('\\"vertexShader\\"');
   const hasTrack = t.includes('material.uniforms.') || t.includes('timeline:') || t.includes('timeline\\":') || t.includes('"timeline"') || /\.(?:position|scale|quaternion|rotation)\\?"/.test(t);
   if (!hasShader && !hasTrack) return;
   const N = fxNorm(t);
@@ -162,20 +182,19 @@ function fxScanText(t, st, out) {
   if (typeof partScanAssets === 'function' && (t.includes('data:image/') || t.includes('type:\"image\"') || t.includes('type:"image"'))) partScanAssets(t, st);
   if (hasShader) {
     // material presets  "tex_glitch":{"vertexShader":"tex_glitch_vert","fragmentShader":"tex_glitch_frag",..."uniforms":[...],"defines":{...}}
-    for (const m of N.matchAll(/"([A-Za-z0-9_]+)"\s*:\s*\{\s*"vertexShader"\s*:/g)) {
+    for (const m of N.matchAll(/(?<![\w$.])(["']?)([A-Za-z0-9_]+)\1\s*:\s*\{\s*["']?vertexShader["']?\s*:\s*["']/g)) {   // quoted (JSON) or bare (JS object) keys
       const r = parseJs(N, m.index + m[0].indexOf('{')); if (!r || !r[0] || !Array.isArray(r[0].uniforms)) continue;
-      st.presets[m[1]] = { defines: r[0].defines || {}, uniforms: r[0].uniforms, vs: r[0].vertexShader, fs: r[0].fragmentShader, blending: r[0].blending };
+      st.presets[m[2]] = { defines: r[0].defines || {}, uniforms: r[0].uniforms, vs: r[0].vertexShader, fs: r[0].fragmentShader, blending: r[0].blending };
     }
-    // GLSL sources: webpack stores each as   function(e,t){e.exports="...";}
-    for (const m of t.matchAll(/exports\s*=\s*(["'`])/g)) {
-      const a = m.index + m[0].length, b = litEnd(t, a, m[1]); if (b < 0 || b - a < 80 || b - a > 60000) continue;
-      const raw = t.slice(a, b); if (!raw.includes('void main')) continue;
+    // GLSL sources. Bundlers store them differently (webpack e.exports="...", Vite-style {"../shaders/x.glsl":"..."}, const x=`...`), so the string
+    // literal around each `void main` is found, whatever it is assigned to. A key that is a shader file path also gives the shader its name.
+    for (const { raw, name } of fxShaderLiterals(t)) {
       const isFrag = raw.includes('gl_FragColor'), isPart = !isFrag && raw.includes('gl_Position') && raw.includes('posFract'); if (!isFrag && !isPart) continue;
       const src = unesc(raw).replace(/\\t/g, '\t').replace(/\\n/g, '\n'), names = new Set();   // (some pages double-escape tabs inside the GLSL)
       for (const u of src.matchAll(/uniform\s+(?:lowp\s+|mediump\s+|highp\s+)?[a-z0-9]+\s+([A-Za-z_]\w*)/g)) names.add(u[1]);
-      (st.seq = st.seq || []).push({ vert: isPart, src, names, n: st.seq ? st.seq.length : 0 });   // every shader module in file order (not de-duplicated): pairs a vertex shader with the fragment shader after it
+      (st.seq = st.seq || []).push({ vert: isPart, src, names, name, n: st.seq ? st.seq.length : 0 });   // every shader module in file order (not de-duplicated): pairs a vertex shader with the fragment shader after it
       if (!isFrag || st.seenGlsl.has(raw)) continue; st.seenGlsl.add(raw);
-      st.glsl.push({ src, names });
+      st.glsl.push({ src, names, name });
     }
   }
 }
@@ -190,7 +209,8 @@ function fxFinish(st, out) {
   for (const id of cacheMats) {
     if (/^CACHE_/.test(id)) continue;   // the engine's built-in multi-feature cache shaders (shadow/blur/mask) are a different family
     const p = st.presets[id], known = new Set([...(p ? p.uniforms.map(u => u.key) : []), ...(nodeKeys[id] || [])]); let best = null, bs = 0;
-    for (const g of st.glsl) {
+    const named = p && p.fs && st.glsl.find(g => g.name === p.fs); if (named) best = named;
+    for (const g of named ? [] : st.glsl) {
       const declared = [...g.names]; if (!declared.every(n => known.has(n) || FX_ENGINE_UNIFORMS.has(n))) continue;   // every uniform it reads must be fed by this material
       const own = declared.filter(n => known.has(n) && !FX_ENGINE_UNIFORMS.has(n)).length; if (own > bs) { bs = own; best = g; }
     }

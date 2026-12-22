@@ -164,6 +164,8 @@ class Viewer {
 const durOf = (v, n) => { const a = v.data.findAnimation(n), d = a ? a.duration : 0; return d > 0 ? d : (v.sway && v.sway.active(n) ? v.sway.loop(n) : 0); };
 // current playback time of a viewer: the animation's track time, or the sway clock when the animation itself is empty
 const viewTime = v => { const a = v.name && v.data.findAnimation(v.name); return a && a.duration > 0 ? (v.entry.getAnimationTime ? v.entry.getAnimationTime() : v.entry.trackTime) : v.swayT || 0; };
+// a layer's own playback speed (1 unless the user changed it); multiplies the scene-wide speed
+const layerSpeed = l => (l && +l.speed > 0 ? +l.speed : 1);
 const layerDur = (v, l) => Math.max(l.anim ? durOf(v, l.anim) : 0, ...(l.tracks || []).map(t => durOf(v, t.animation)));
 
 
@@ -212,7 +214,7 @@ class Scene {
   setSize(w, h) { this.canvas.width = w; this.canvas.height = h; this.gl.viewport(0, 0, w, h); }
   async ensure(l) {
     await this.fxPrepare(l);
-    const o = this.rt.get(l.id); if (o && o.ref === l.ref && o.kind === l.kind) { this.applySlots(l, o); return o; } if (o) this.drop(l.id); let n;
+    const o = this.rt.get(l.id); if (o && o.ref === l.ref && o.kind === l.kind) { o.layer = l; this.applySlots(l, o); return o; } if (o) this.drop(l.id); let n;
     if (l.kind === 'particle') {
       const p = l.part, id = p && p.diffuse;
       if (id && !this.parts.has(id)) { const im = findImgFuzzy(id); if (!im) console.warn('Particle texture “' + id + '” is not in the capture; the particles will not show'); else { try { this.parts.setImage(id, await loadImg(im.blob), p.tex); } catch (err) { console.warn('particle texture failed', id, err); } } }
@@ -233,7 +235,7 @@ class Scene {
         n = { kind: 'image', ref: l.ref, tex, w: el.naturalWidth || el.width, h: el.naturalHeight || el.height };
       }
     }
-    this.rt.set(l.id, n); this.applySlots(l, n); return n;
+    n.layer = l; this.rt.set(l.id, n); this.applySlots(l, n); return n;
   }
   // pieces (slots) the layer has hidden, by name: the same switch as the animation viewer's slot list, kept per layer
   applySlots(l, o) {
@@ -243,7 +245,7 @@ class Scene {
   drop(id) { const o = this.rt.get(id); if (!o) return; try { if (o.kind === 'particle') this.parts.drop(id); if (o.v) o.v.dispose(); if (o.tex) o.tex.dispose(); } catch {} this.rt.delete(id); }
   async sync(layers) { for (const id of [...this.rt.keys()]) if (!layers.some(l => l.id === id)) this.drop(id); for (const l of layers) await this.ensure(l); }
   play(l) { const o = this.rt.get(l.id); if (!o || !o.v) return; o.v.play(l.anim || null, true, l.tracks || []); }
-  step(dt) { if (this.paused) return; this.t += dt * this.speed; for (const o of this.rt.values()) if (o.v && o.v.st) o.v.st.update(dt * this.speed); }
+  step(dt) { if (this.paused) return; this.t += dt * this.speed; for (const o of this.rt.values()) if (o.v && o.v.st) o.v.st.update(dt * this.speed * layerSpeed(o.layer)); }
   restart() { this.t = 0; for (const o of this.rt.values()) { o.tlIdx = -1; o.tlTrk = {}; } for (const o of this.rt.values()) if (o.v && (o.v.name || o.v.extraTracks?.length)) o.v.play(o.v.name, true, o.v.extraTracks || []); }
   cacheTarget(id) {
     const gl = this.gl, w = this.canvas.width, h = this.canvas.height;
@@ -274,7 +276,7 @@ class Scene {
     const r = this.r, o = this.rt.get(l.id); if (!shown(l) || !o) return;
     const a = Math.max(0, Math.min(1, (l.op == null ? 1 : l.op) * alphaMul));
     if (o.kind === 'particle') {   // the page's own particle shader, run on the GPU (particles.js); leave Spine's batcher while raw GL draws
-      this._end(); const c = this._cam || this.cam; this.parts.draw(l.part, { id: l.id, time: this.t, opacity: a, M: l.part.M, cam: l.part.cam, view: { x: c.x, y: c.y, w: c.w, h: c.h } }); this._begin(); return;
+      this._end(); const c = this._cam || this.cam; this.parts.draw(l.part, { id: l.id, time: this.t * layerSpeed(l), opacity: a, M: l.part.M, cam: l.part.cam, view: { x: c.x, y: c.y, w: c.w, h: c.h } }); this._begin(); return;
     }
     if (o.kind === 'spine') {
       const sk = o.v.sk; sk.x = l.x; sk.y = l.y; sk.scaleX = l.s * (l.flip ? -1 : 1); sk.scaleY = l.s * (l.sy || 1); sk.color.a = a; o.v.pose();
@@ -298,7 +300,7 @@ class Scene {
     }
   }
   fxLoopLen() {   // one scene loop = the longest animation, so the page's switch-on burst replays each loop
-    let m = 0; for (const l of this._layers || []) { const o = this.rt.get(l.id); if (shown(l) && o && o.v) m = Math.max(m, layerDur(o.v, l)); } return m;
+    let m = 0; for (const l of this._layers || []) { const o = this.rt.get(l.id); if (shown(l) && o && o.v) m = Math.max(m, layerDur(o.v, l) / layerSpeed(l)); } return m;
   }
   fxComposite(eff, srcTex, opacity, cam) {
     const W = this.canvas.width, H = this.canvas.height, vx = cam.x - cam.w / 2, vy = cam.y - cam.h / 2, mode = eff.mode || 'enter';
@@ -381,9 +383,8 @@ class Scene {
   // Transforms / fades hold their last value after the timeline ends; a rig whose last clip loops keeps playing it.
   // Outside a timeline: re-pose only the layers hanging from a wiggle node (the page's idle motion) at the scene clock; everything else stays where it was placed.
   applyWiggle(layers) {
-    const t = this.t;
     for (const l of layers) {
-      const T = l.tl, o = this.rt.get(l.id);
+      const t = this.t * layerSpeed(l), T = l.tl, o = this.rt.get(l.id);
       const nx = l.tlOff ? l.tlOff.x : 0, ny = l.tlOff ? l.tlOff.y : 0;   // the user's nudge (arrow keys) rides on top of the page's motion
       if (T && T.w && T.chain && o) { const pose = tlNudge(tlPose(T.chain, null, 0, t), T.cam, nx, ny); tlPlace(l, o.w || 1, o.h || 1, pose); if (l.part) l.part.M = pose.M; tlResize(l); }
       for (const m of l.masks || []) if (m.tl && m.tl.w && m.clip) m.pts = tlResizePts(tlClipPts(m.clip, tlNudge(tlPose(m.tl.chain, null, 0, t), m.tl.cam, nx, ny).M, m.tl.cam), l);
@@ -394,14 +395,14 @@ class Scene {
     for (const l of layers) {
       const T = l.tl, o = this.rt.get(l.id); if (!T || !o) continue;
       l._th = !tlVisible(T.chain, tl, fe);
-      const wt = scene.noWiggle ? undefined : this.t, nx = l.tlOff ? l.tlOff.x : 0, ny = l.tlOff ? l.tlOff.y : 0, pose = tlNudge(tlPose(T.chain, tl, fe, wt), T.cam, nx, ny); tlPlace(l, o.w || 1, o.h || 1, pose); if (l.part) l.part.M = pose.M; tlResize(l);
+      const wt = scene.noWiggle ? undefined : this.t * layerSpeed(l), nx = l.tlOff ? l.tlOff.x : 0, ny = l.tlOff ? l.tlOff.y : 0, pose = tlNudge(tlPose(T.chain, tl, fe, wt), T.cam, nx, ny); tlPlace(l, o.w || 1, o.h || 1, pose); if (l.part) l.part.M = pose.M; tlResize(l);
       const q = tlOpacity(T.chain, tl, fe, wt); l.op = q.op * (l.tlOff && l.tlOff.op != null ? l.tlOff.op : 1); if (q.cop != null) l.cacheOpacity = q.cop;
       for (const m of l.masks || []) {
         m.vals = tlMaskVals(m.eff, fe);
         if (m.tl && m.clip) { if (!tlVisible(m.tl.chain, tl, fe)) l._th = true; m.pts = tlResizePts(tlClipPts(m.clip, tlNudge(tlPose(m.tl.chain, tl, fe, wt), m.tl.cam, nx, ny).M, m.tl.cam), l); }   // a mask plane with a mesh: it moves, hides and fades like any node
       }
       const sp = o.v && o.v.sk ? tl.spine[T.node] : null;
-      if (sp) tlDriveRig(o, sp, f, idle, l.timeScale || 1, l.tracks || []);
+      if (sp) tlDriveRig(o, sp, f, idle, (l.timeScale || 1) * layerSpeed(l), l.tracks || []);
     }
   }
   drawFxGroup(group, rep, cam) {   // render a whole imported scene offscreen, then draw it through the shader the page puts on that screen
@@ -430,7 +431,7 @@ class Scene {
     r.enableRenderer(r.batcher); r.batcher.setBlendMode(blendOf(l.blend), this.pma); r.batcher.draw(o.tex, v, ix);
   }
   drawScroll(o, l, alphaMul = 1) {   // a flat image whose texture tiles (xy_scale) and scrolls (xy_speed per second)
-    const r = this.r, wide = r.twoColorTint ? 12 : 8, a = (l.op == null ? 1 : l.op) * alphaMul, k = this.pma ? a : 1, sc = l.scroll, t = this.t, w = o.w * l.s * (l.flip ? -1 : 1) / 2, h = o.h * l.s * (l.sy || 1) / 2, v = [];
+    const r = this.r, wide = r.twoColorTint ? 12 : 8, a = (l.op == null ? 1 : l.op) * alphaMul, k = this.pma ? a : 1, sc = l.scroll, t = this.t * layerSpeed(l), w = o.w * l.s * (l.flip ? -1 : 1) / 2, h = o.h * l.s * (l.sy || 1) / 2, v = [];
     for (const [x, y, u, vv] of [[-w, -h, 0, 0], [w, -h, 1, 0], [w, h, 1, 1], [-w, h, 0, 1]]) { v.push(l.x + x, l.y + y, k, k, k, a, u * sc.tx + t * sc.sx, 1 - (vv * sc.ty + t * sc.sy)); if (wide === 12) v.push(0, 0, 0, 0); }
     r.enableRenderer(r.batcher); r.batcher.setBlendMode(blendOf(l.blend), this.pma); r.batcher.draw(o.tex, v, [0, 1, 2, 0, 2, 3]);
   }

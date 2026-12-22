@@ -56,6 +56,8 @@
 - **Skins, Slots and Animations** — Pick the rig's own animation or its static pose from its extracted animation data.
 - **Scale Scene** — Scale from the size the page was built at to your resolution.
 - **Viewport** — Pan, zoom, or fit the scene to the viewport. The background is transparent by default and can be changed to a color.
+- **Fullscreen** — The **Fullscreen** button on the right of the bottom toolbar gives the scene view and its toolbars the whole screen, with nothing laid over the view. Press **Esc** or the button again to leave.
+- **Speed** — The **Speed** box changes the speed of the whole scene, and each layer has its own **Layer speed** (animated layers) that multiplies with it. Neither has an upper limit. Layer speed changes how fast a layer's own animation plays; it doesn't change an imported page timeline's moves and fades.
 
 #### The page's own effects
 
@@ -65,6 +67,7 @@
 #### Export
 
 - **Export File** — Shows a preview of the exported scene or animation and lets you choose the file format, size and frame rate. Available formats: **PNG**, **PNG sequence** (.zip), **GIF**, **animated WebP**, **MP4**, transparent MOV, and **WebM** (with transparency). GIFs are capped at 50 fps due to limitations of the format. You can also export a rig's Spine files or images as a .zip.
+- **Speed and Length** — Exports use the speed set in the view, so a scene at 2× exports half as long. **Length** in the export dialog is **Auto** (one pass) or **Custom** (any number of seconds). A custom length that runs past the end can **Keep playing**, **Hold last frame (animations keep moving)** (scenes with a page timeline) or **Loop** (the whole scene restarts).
 - **Bulk Export** — Export selected animations to your chosen formats in one go.
 - **Export to Desktop App** — Sends the scene to SpineWall as a live wallpaper, or saves a `.spinewall` file with **Shift-click**. If SpineWall isn't running, Studio starts it for you (once it has been run at least once) or prompts you to download it from this repository. This is useful for animations that have no native loop point and need to run as Spine animations indefinitely to play as a looping wallpaper.
 
@@ -76,7 +79,7 @@
 
 #### Wallpapers
 
-- **Live Spine Wallpapers** — Plays exported scenes and `.spinewall` files as animated wallpapers. For scenes with an intro in the timeline, there is an option to turn the intro on or off.
+- **Live Spine Wallpapers** — Plays exported scenes and `.spinewall` files as animated wallpapers. The scene's Speed and each layer's speed set in Studio are kept. For scenes with an intro in the timeline, there is an option to turn the intro on or off.
 - **Video & GIF Wallpapers** — SpineWall does not conflict with programs like Lively or Wallpaper Engine, so those can still be used alongside it. For a cleaner setup, SpineWall also plays video and GIF wallpapers, so you can use one program for all your live wallpapers if you prefer.
 - **Drag and Drop Import** — Drag and drop files or whole folders to import wallpapers. Video wallpapers are not moved or copied into SpineWall. They stay in their original location and are read from there.
 

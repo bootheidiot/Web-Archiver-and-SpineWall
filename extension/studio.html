@@ -85,6 +85,8 @@ header{position:relative;z-index:10}#exWrap{position:relative}
 #dock{position:relative;z-index:5}
 #tlEd{max-height:30vh;overflow:auto;border-top:1px solid var(--bd);border-bottom:0}#tlEd[hidden],#splay[hidden]+#tlEd{display:none}#stools{padding-top:5px;padding-bottom:5px}#sState{width:210px;text-overflow:ellipsis}#sLock{min-width:160px}#sTlT{display:inline-block;min-width:80px}
 #layers{user-select:none}
+/* fullscreen: the header and side columns make way for the scene view; its toolbars stay where they are */
+body.fs>header,body.fs #galWrap,body.fs #side{display:none}body.fs main{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr)}
 </style></head><body>
 <header>
  <h1>Spine <span>Studio</span></h1>
@@ -137,10 +139,10 @@ header{position:relative;z-index:10}#exWrap{position:relative}
   </div>
   <div id="dock">
   <div id="vplay">
-   <button id="play" disabled>⏸</button><button id="restart" disabled title="Restart">⏮</button><input id="scrub" type="range" min="0" max="1000" value="0" disabled><span id="tm" class="mu" style="min-width:90px">0.00 / 0.00 s</span><label>Speed <input id="spd" type="number" value="1" step="0.1" min="0.1" max="4"></label><label><input id="loop" type="checkbox" checked> Loop</label>
+   <button id="play" disabled>⏸</button><button id="restart" disabled title="Restart">⏮</button><input id="scrub" type="range" min="0" max="1000" value="0" disabled><span id="tm" class="mu" style="min-width:90px">0.00 / 0.00 s</span><label>Speed <input id="spd" type="number" value="1" step="0.1" min="0.1"></label><label><input id="loop" type="checkbox" checked> Loop</label>
   </div>
   <div id="splay" hidden>
-   <button id="sPlay" title="Pause / play everything">⏸</button><button id="sRestart" title="Restart all animations">⏮</button><label>Speed <input id="sSpd" type="number" value="1" step="0.1" min="0.1" max="4"></label><label id="sTlBox" hidden title="The page timeline being played (drag to scrub)">Timeline <input id="sTl" type="range" min="0" max="1000" value="0" style="width:140px"> <span id="sTlT" class="mu"></span></label><button id="sTlEd" hidden title="Edit how this timeline plays: start / end frame, loop or hold, cut frames out">✂ Edit timeline</button>
+   <button id="sPlay" title="Pause / play everything">⏸</button><button id="sRestart" title="Restart all animations">⏮</button><label>Speed <input id="sSpd" type="number" value="1" step="0.1" min="0.1"></label><label id="sTlBox" hidden title="The page timeline being played (drag to scrub)">Timeline <input id="sTl" type="range" min="0" max="1000" value="0" style="width:140px"> <span id="sTlT" class="mu"></span></label><button id="sTlEd" hidden title="Edit how this timeline plays: start / end frame, loop or hold, cut frames out">✂ Edit timeline</button><button id="sFull" style="margin-left:auto" aria-pressed="false" title="Show only the scene view and its toolbars, using the whole screen">⛶ Fullscreen</button>
   </div>
   <div id="tlEd" hidden>
    <div style="width:100%" class="mu">The page's own cues: <span id="teCues"></span></div>
@@ -181,6 +183,9 @@ header{position:relative;z-index:10}#exWrap{position:relative}
    <label>FPS <input id="fps" type="number" value="30" min="1" max="120"></label><div id="fpsNote" class="mu"></div>
    <label id="wqRow" title="Lossless keeps every pixel exactly; High is smaller">WebP quality <select id="wq"><option value="1" selected>Lossless</option><option value="0.92">High</option></select></label></div>
    <label id="xBg" class="bgcWrap">Background <span><input class="bgc empty" type="color" value="#000000"> <button class="bgx" type="button" title="Back to black" hidden>✕</button></span></label>
+   <label id="lenRow" title="Auto = one pass of the animation (or scene). Custom makes the file shorter or longer.">Length <select id="lenMode"><option value="auto" selected>Auto</option><option value="custom">Custom</option></select></label>
+   <label id="lenSecRow" hidden>Seconds <input id="lenS" type="number" min="0.1" step="0.1" value="5"></label>
+   <label id="endRow" hidden title="What happens once the scene has played through, if the file is longer">At the end <select id="endMode"><option value="keep" selected>Keep playing</option><option value="hold">Hold last frame (animations keep moving)</option><option value="loop">Loop</option></select></label>
   </details>
  </div>
  <div id="xRight"><div id="xStage"></div>

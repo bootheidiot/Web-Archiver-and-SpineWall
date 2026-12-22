@@ -63,6 +63,8 @@ function partArrayElems(t, i, limit = 20e6) {
 }
 function partScanModules(t, st) {
   const mods = st.mods = st.mods || new Map(), refs = st.manRefs = st.manRefs || [];
+  // Vite-style glob manifests carry the image in place: {src:Object.values(Object.assign({"/src/x.png":"data:..."}))[0],id:"x",type:"image"}
+  for (const m of t.matchAll(/Object\.assign\(\{\s*["'][^"']+["']\s*:\s*["']data:(image\/[\w+.-]+);base64,([A-Za-z0-9+\/=]+)["']\s*\}\)\)\[0\]\s*,\s*id\s*:\s*["']([^"']+)["']/g)) refs.push({ id: m[3], mod: { kind: 'data', mime: m[1], b64: m[2] } });
   if (!/\bid\s*:\s*["'][^"']+["']\s*,\s*type\s*:\s*["']image["']/.test(t) && !/exports\s*=/.test(t)) return;
   for (const m of t.matchAll(PART_MOD_HEAD)) { if (mods.has(m[1])) continue; const b = partModBody(t, m.index + m[0].length); if (b) mods.set(m[1], b); }
   const man = [...t.matchAll(/\{\s*src\s*:\s*[\w$]+\(\s*["']?([\w$./@-]+?)["']?\s*\)\s*,\s*id\s*:\s*["']([^"']+)["']\s*,\s*type\s*:\s*["']image["']/g)];
@@ -123,7 +125,9 @@ function partFinish(st, out) {
         const known = new Set([...p.uniforms.map(u => u.key), ...(mat.uniforms || []).map(u => u.key)]), glow = /glow/i.test(vs + fsn);
         const ok = pairs.filter(c => [...c.v.names].every(x => known.has(x) || PART_ENGINE_UNIFORMS.has(x)));
         const isGlowFrag = c => /\bglow\b/.test(c.f.src); let pool = ok.filter(c => glow ? isGlowFrag(c) : !isGlowFrag(c)); if (!pool.length) pool = ok;
-        const c = /dup/i.test(vs) ? pool[pool.length - 1] : pool[0];
+        // When the capture names its shader files, the material's own shader names decide; a named shader that isn't an instanced-quad one is left out.
+        const nv = seq.find(e => e.name && e.name === vs), nf = seq.find(e => e.name && e.name === fsn);
+        const c = nv && nf ? (nv.vert && !nf.vert ? { v: nv, f: nf } : null) : /dup/i.test(vs) ? pool[pool.length - 1] : pool[0];
         if (c) { const uniforms = {}, types = {}; for (const u of p.uniforms) { uniforms[u.key] = u.value; types[u.key] = u.type; }
           out.particleMat[key] = { vert: c.v.src, frag: c.f.src, defines: p.defines || {}, uniforms, types, blending: p.blending }; }
       }
@@ -138,11 +142,14 @@ function partResolve(layouts, node) {
   const pm = layouts.particleMat && layouts.particleMat[`${mat.id}|${mat.vertexShader || ''}|${mat.fragmentShader || ''}`] || (layouts.particleMat && Object.entries(layouts.particleMat).find(([k]) => k.startsWith(mat.id + '|')) || [])[1];
   if (!pm) return null;
   const uniforms = { ...pm.uniforms }; for (const u of mat.uniforms || []) if (u.type !== 'u') uniforms[u.key] = u.value;
-  const pd = (node.userData && node.userData.pluginData) || {}, diffuse = typeof uniforms.diffuse === 'string' ? uniforms.diffuse : '';
+  const pd = (node.userData && node.userData.pluginData) || {};
+  // Engines whose material declares a `seed` uniform take it from the node; any value but -1 also fixes the per-instance numbers (see instances()).
+  const fixed = 'seed' in uniforms ? (Number.isFinite(pd.seed) ? pd.seed : -1) : null; if (fixed !== null) uniforms.seed = fixed;
+  const diffuse = typeof uniforms.diffuse === 'string' ? uniforms.diffuse : '';
   const tp = (layouts.texParams && layouts.texParams[diffuse]) || null;
   return { key: `${mat.id}|${mat.vertexShader || ''}|${mat.fragmentShader || ''}`, vert: pm.vert, frag: pm.frag, defines: { ...pm.defines, ...(mat.defines || {}) }, uniforms,
     blending: mat.blending != null ? mat.blending : pm.blending != null ? pm.blending : 1, count: Math.max(1, Math.min(20000, pd.count == null ? 100 : pd.count)), equal: !!pd.isEquality,
-    shape: pd.shape || '', diffuse, tex: tp, seed: String(node.uuid || node.name || '') };
+    shape: pd.shape || '', diffuse, tex: tp, seed: String(node.uuid || node.name || ''), fixed: fixed === -1 ? null : fixed };
 }
 
 // ---------------------------------------------------------------- drawing
@@ -199,10 +206,11 @@ class ParticlePass {
     return this.geo = { pos: mkb(gl.ARRAY_BUFFER, new Float32Array([-.5, .5, 0, .5, .5, 0, -.5, -.5, 0, .5, -.5, 0])), uv: mkb(gl.ARRAY_BUFFER, new Float32Array([0, 1, 1, 1, 0, 0, 1, 0])), idx: mkb(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array([0, 2, 1, 2, 3, 1])) };
   }
   instances(id, p) {
-    let s = this.sets.get(id); if (s && s.count === p.count && s.equal === p.equal && s.seed === p.seed) return s; if (s) { this.gl.deleteBuffer(s.a); this.gl.deleteBuffer(s.b); }
-    const gl = this.gl, rnd = partRng(p.seed), n = p.count, a = new Float32Array(n), b = new Float32Array(n); for (let i = 0; i < n; i++) { a[i] = p.equal ? i / n : rnd(); b[i] = rnd(); }
+    let s = this.sets.get(id); if (s && s.count === p.count && s.equal === p.equal && s.seed === p.seed && s.fixed === p.fixed) return s; if (s) { this.gl.deleteBuffer(s.a); this.gl.deleteBuffer(s.b); }
+    const gl = this.gl, rnd = partRng(p.seed), n = p.count, a = new Float32Array(n), b = new Float32Array(n); const hash = x => { const v = 43758.5453 * Math.sin(12.9898 * x + 78.233); return v - Math.floor(v); };   // the page's own formula for seeded nodes
+    for (let i = 0; i < n; i++) { const k = p.fixed == null ? null : p.fixed + 2.17 * i; a[i] = p.equal ? i / n : k == null ? rnd() : hash(k + .37); b[i] = k == null ? rnd() : hash(k + 1.91); }
     const mk = d => { const x = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, x); gl.bufferData(gl.ARRAY_BUFFER, d, gl.STATIC_DRAW); return x; };
-    s = { a: mk(a), b: mk(b), count: n, equal: p.equal, seed: p.seed }; this.sets.set(id, s); return s;
+    s = { a: mk(a), b: mk(b), count: n, equal: p.equal, seed: p.seed, fixed: p.fixed }; this.sets.set(id, s); return s;
   }
   div(loc, d) { if (this.gl2) this.gl.vertexAttribDivisor(loc, d); else this.inst.vertexAttribDivisorANGLE(loc, d); }
   // o: {id, time, opacity, M (world matrix), cam (importer camera info), view {x,y,w,h}}

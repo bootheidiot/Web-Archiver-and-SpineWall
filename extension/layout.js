@@ -441,7 +441,10 @@ function layoutItems(scene, geo, animAll, rest, fxt, st, cues) {
         walk(n.children, M, ws, h, fx, chainHere); continue;
       }
       const solid = n.type === 1 ? solidColor(n) : null;
-      if (solid) {   // USE_TEXTURE 0 wins over a leftover diffuse (the page merges its defines last), so a fade overlay with a stale texture is still a flat colour
+      // A flat plane that only positions an HTML element (button, text ...) is a placeholder the page never renders, usually red. Textured nodes are kept.
+      const domBox = solid && (n.modifier || []).some(m => m.id === 'CSS3DObject' && m.data && m.data.onlyDOM);
+      if (domBox) { /* not drawn; its children still are */ }
+      else if (solid) {   // USE_TEXTURE 0 wins over a leftover diffuse (the page merges its defines last), so a fade overlay with a stale texture is still a flat colour
         const g = n.geometry || {}, size = g.type === 2 && g.config ? { w: g.config.width, h: g.config.height, cx: 0, cy: 0 } : g.type === 1 ? geo[g.id] : null;
         if (size) items.push({ kind: 'solid', id: '__solid', color: solid, node: n, size, wp, ws, k, hid: h, tilted, M, cam: camInfo, fx, chain: chainHere, order: fx.maskOrder ?? fx.cacheOrder ?? n.renderOrder ?? 0, groupOrder: fx.groupOrder, depth: fx.maskDepth ?? fx.cacheDepth ?? camZ - wp[2], seq: fx.maskSeq ?? fx.cacheSeq ?? seq, inner: [fx.innerGroupOrder, n.renderOrder ?? 0, camZ - wp[2]], subSeq: seq++ }); }
       else if (n.type === 3 && n.spine && n.spine.id) items.push({ kind: 'spine', id: n.spine.id, node: n, chain: chainHere, stateAnim: stv ? stv.spine[n.name] : undefined, stateTracks: stv ? stv.spineTracks[n.name] : undefined, wp, ws, k, cam: camInfo, fx, hid: h, order: fx.maskOrder ?? fx.cacheOrder ?? n.renderOrder ?? 0, groupOrder: fx.groupOrder, depth: fx.maskDepth ?? fx.cacheDepth ?? camZ - wp[2], seq: fx.maskSeq ?? fx.cacheSeq ?? seq, inner: [fx.innerGroupOrder, n.renderOrder ?? 0, camZ - wp[2]], subSeq: seq++ });
